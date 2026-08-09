@@ -1,0 +1,258 @@
+@page "/tickets/{Id:int}"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@using System.Security.Claims
+@using FixFlow.Data
+@using FixFlow.Models
+@using FixFlow.Models.Enums
+@using FixFlow.Services
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.AspNetCore.SignalR.Client
+@implements IAsyncDisposable
+@inject TicketService TicketService
+@inject TicketHubService TicketHubService
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject NavigationManager NavigationManager
+
+<PageTitle>Ticket Details</PageTitle>
+
+@if (ticket is null)
+{
+    <p>Loading...</p>
+}
+else if (forbidden)
+{
+    <p role="alert">You don't have access to this ticket.</p>
+}
+else
+{
+    <h1>@ticket.Title</h1>
+
+    <dl class="row">
+        <dt class="col-sm-2">Category</dt>
+        <dd class="col-sm-10">@ticket.Category</dd>
+
+        <dt class="col-sm-2">Location</dt>
+        <dd class="col-sm-10">@ticket.Location</dd>
+
+        <dt class="col-sm-2">Description</dt>
+        <dd class="col-sm-10">@ticket.Description</dd>
+
+        <dt class="col-sm-2">Reporter</dt>
+        <dd class="col-sm-10">@(ticket.Reporter?.Email ?? ticket.ReporterId)</dd>
+
+        <dt class="col-sm-2">Status</dt>
+        <dd class="col-sm-10"><span class="badge bg-secondary">@ticket.Status</span></dd>
+
+        <dt class="col-sm-2">Priority</dt>
+        <dd class="col-sm-10">@ticket.Priority</dd>
+
+        <dt class="col-sm-2">Assigned To</dt>
+        <dd class="col-sm-10">@(ticket.AssignedTechnician?.Email ?? "Unassigned")</dd>
+
+        @if (ticket.ResolutionNotes is not null)
+        {
+            <dt class="col-sm-2">Resolution Notes</dt>
+            <dd class="col-sm-10">@ticket.ResolutionNotes</dd>
+        }
+    </dl>
+
+    <AuthorizeView Roles="Staff">
+        <Authorized>
+            <hr />
+            <h2>Manage Ticket</h2>
+
+            <div class="mb-3">
+                <label for="AssignedTechnician" class="form-label">Assign Technician</label>
+                <select id="AssignedTechnician" class="form-select" @bind="selectedTechnicianId">
+                    <option value="">Unassigned</option>
+                    @foreach (var technician in staffUsers)
+                    {
+                        <option value="@technician.Id">@technician.Email</option>
+                    }
+                </select>
+            </div>
+
+            <div class="mb-3">
+                <label for="Priority" class="form-label">Priority</label>
+                <select id="Priority" class="form-select" @bind="selectedPriority">
+                    @foreach (var priority in Enum.GetValues<TicketPriority>())
+                    {
+                        <option value="@priority">@priority</option>
+                    }
+                </select>
+            </div>
+
+            <div class="mb-3">
+                <label for="Status" class="form-label">Status</label>
+                <select id="Status" class="form-select" @bind="selectedStatus">
+                    @foreach (var status in Enum.GetValues<TicketStatus>())
+                    {
+                        <option value="@status">@status</option>
+                    }
+                </select>
+            </div>
+
+            @if (selectedStatus == TicketStatus.Resolved)
+            {
+                <div class="mb-3">
+                    <label for="ResolutionNotes" class="form-label">Resolution Notes (required to resolve)</label>
+                    <textarea id="ResolutionNotes" class="form-control" rows="3" @bind="resolutionNotes"></textarea>
+                </div>
+            }
+
+            @if (saveError is not null)
+            {
+                <p class="text-danger">@saveError</p>
+            }
+
+            <button class="btn btn-primary" @onclick="SaveChangesAsync">Save Changes</button>
+        </Authorized>
+    </AuthorizeView>
+
+    <hr />
+    <h2>Status History</h2>
+    @if (ticket.StatusHistory.Count == 0)
+    {
+        <p>No status changes yet.</p>
+    }
+    else
+    {
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>From</th>
+                    <th>To</th>
+                    <th>Changed By</th>
+                    <th>Changed At</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var entry in ticket.StatusHistory.OrderByDescending(h => h.ChangedAt))
+                {
+                    <tr>
+                        <td>@entry.OldStatus</td>
+                        <td>@entry.NewStatus</td>
+                        <td>@entry.ChangedBy</td>
+                        <td>@entry.ChangedAt.ToLocalTime().ToString("g")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+}
+
+@code {
+    [Parameter]
+    public int Id { get; set; }
+
+    private Ticket? ticket;
+    private bool forbidden;
+    private List<ApplicationUser> staffUsers = new();
+    private ClaimsPrincipal currentUser = new(new ClaimsIdentity());
+    private HubConnection? hubConnection;
+
+    private string selectedTechnicianId = "";
+    private TicketPriority selectedPriority;
+    private TicketStatus selectedStatus;
+    private string resolutionNotes = "";
+    private string? saveError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        currentUser = authState.User;
+
+        if (currentUser.IsInRole("Staff"))
+        {
+            staffUsers = (await UserManager.GetUsersInRoleAsync("Staff")).ToList();
+        }
+
+        await LoadTicketAsync();
+
+        hubConnection = new HubConnectionBuilder()
+            .WithUrl(NavigationManager.ToAbsoluteUri("/hubs/ticket"))
+            .Build();
+
+        hubConnection.On<object>("ReceiveStatusChange", async _ =>
+        {
+            await LoadTicketAsync();
+            await InvokeAsync(StateHasChanged);
+        });
+
+        await hubConnection.StartAsync();
+    }
+
+    private async Task LoadTicketAsync()
+    {
+        var loaded = await TicketService.GetTicketByIdAsync(Id);
+
+        if (loaded is null)
+        {
+            ticket = null;
+            forbidden = true;
+            return;
+        }
+
+        if (!currentUser.IsInRole("Staff") && loaded.ReporterId != currentUser.FindFirstValue(ClaimTypes.NameIdentifier))
+        {
+            ticket = null;
+            forbidden = true;
+            return;
+        }
+
+        ticket = loaded;
+        selectedTechnicianId = ticket.AssignedTechnicianId ?? "";
+        selectedPriority = ticket.Priority;
+        selectedStatus = ticket.Status;
+        resolutionNotes = ticket.ResolutionNotes ?? "";
+    }
+
+    private async Task SaveChangesAsync()
+    {
+        if (ticket is null)
+            return;
+
+        if (selectedStatus == TicketStatus.Resolved && string.IsNullOrWhiteSpace(resolutionNotes))
+        {
+            saveError = "Resolution notes are required when marking a ticket as Resolved.";
+            return;
+        }
+
+        saveError = null;
+        var changedBy = currentUser.Identity?.Name ?? "Staff";
+
+        if (selectedTechnicianId != (ticket.AssignedTechnicianId ?? ""))
+        {
+            await TicketService.AssignTicketAsync(ticket.Id, string.IsNullOrEmpty(selectedTechnicianId) ? null : selectedTechnicianId);
+        }
+
+        if (selectedPriority != ticket.Priority)
+        {
+            await TicketService.UpdateTicketPriorityAsync(ticket.Id, selectedPriority);
+        }
+
+        var oldStatus = ticket.Status;
+        if (selectedStatus != oldStatus)
+        {
+            await TicketService.UpdateTicketStatusAsync(ticket.Id, selectedStatus, changedBy, resolutionNotes);
+        }
+
+        await LoadTicketAsync();
+
+        if (selectedStatus != oldStatus)
+        {
+            await TicketHubService.SendStatusChange(ticket!.Id, oldStatus.ToString(), selectedStatus.ToString());
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (hubConnection is not null)
+        {
+            await hubConnection.DisposeAsync();
+        }
+    }
+}

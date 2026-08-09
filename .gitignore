@@ -1,1 +1,5 @@
-/plan.md
+bin/
+obj/
+.vs/
+*.user
+Data/app.db

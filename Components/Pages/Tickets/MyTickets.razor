@@ -1,0 +1,94 @@
+@page "/tickets"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@using System.Security.Claims
+@using FixFlow.Models
+@using FixFlow.Services
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.SignalR.Client
+@implements IAsyncDisposable
+@inject TicketService TicketService
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject NavigationManager NavigationManager
+
+<PageTitle>My Tickets</PageTitle>
+
+<h1>My Tickets</h1>
+
+<a class="btn btn-primary mb-3" href="tickets/new">Submit New Ticket</a>
+
+@if (tickets is null)
+{
+    <p>Loading...</p>
+}
+else if (tickets.Count == 0)
+{
+    <p>No tickets yet.</p>
+}
+else
+{
+    <table class="table">
+        <thead>
+            <tr>
+                <th>Title</th>
+                <th>Category</th>
+                <th>Location</th>
+                <th>Status</th>
+                <th>Priority</th>
+                <th>Submitted</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var ticket in tickets)
+            {
+                <tr>
+                    <td><a href="tickets/@ticket.Id">@ticket.Title</a></td>
+                    <td>@ticket.Category</td>
+                    <td>@ticket.Location</td>
+                    <td><span class="badge bg-secondary">@ticket.Status</span></td>
+                    <td>@ticket.Priority</td>
+                    <td>@ticket.CreatedAt.ToLocalTime().ToString("g")</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private List<Ticket>? tickets;
+    private HubConnection? hubConnection;
+    private ClaimsPrincipal currentUser = new(new ClaimsIdentity());
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        currentUser = authState.User;
+
+        await LoadTicketsAsync();
+
+        hubConnection = new HubConnectionBuilder()
+            .WithUrl(NavigationManager.ToAbsoluteUri("/hubs/ticket"))
+            .Build();
+
+        hubConnection.On<object>("ReceiveStatusChange", async _ =>
+        {
+            await LoadTicketsAsync();
+            await InvokeAsync(StateHasChanged);
+        });
+
+        await hubConnection.StartAsync();
+    }
+
+    private async Task LoadTicketsAsync()
+    {
+        tickets = await TicketService.GetTicketsForUserAsync(currentUser);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (hubConnection is not null)
+        {
+            await hubConnection.DisposeAsync();
+        }
+    }
+}

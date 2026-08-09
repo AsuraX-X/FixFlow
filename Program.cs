@@ -37,6 +37,7 @@ builder.Services.AddIdentityCore<ApplicationUser>(options =>
         options.SignIn.RequireConfirmedAccount = true;
         options.Stores.SchemaVersion = IdentitySchemaVersions.Version3;
     })
+    .AddRoles<IdentityRole>()
     .AddEntityFrameworkStores<ApplicationDbContext>()
     .AddSignInManager()
     .AddDefaultTokenProviders();
@@ -76,4 +77,29 @@ app.MapAdditionalIdentityEndpoints();
 
 app.MapHub<TicketHub>("/hubs/ticket");
 
+await SeedDefaultStaffUserAsync(app.Services);
+
 app.Run();
+
+static async Task SeedDefaultStaffUserAsync(IServiceProvider services)
+{
+    const string staffEmail = "staff@fixflow.local";
+    const string staffPassword = "Staff@12345";
+
+    using var scope = services.CreateScope();
+    var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+
+    if (await userManager.FindByEmailAsync(staffEmail) is not null)
+        return;
+
+    var staffUser = new ApplicationUser
+    {
+        UserName = staffEmail,
+        Email = staffEmail,
+        EmailConfirmed = true
+    };
+
+    var result = await userManager.CreateAsync(staffUser, staffPassword);
+    if (result.Succeeded)
+        await userManager.AddToRoleAsync(staffUser, "Staff");
+}

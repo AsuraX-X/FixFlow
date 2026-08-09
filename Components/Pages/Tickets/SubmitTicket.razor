@@ -1,0 +1,100 @@
+@page "/tickets/new"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@using System.ComponentModel.DataAnnotations
+@using System.Security.Claims
+@using FixFlow.Models
+@using FixFlow.Models.Enums
+@using FixFlow.Services
+@using Microsoft.AspNetCore.Authorization
+@inject TicketService TicketService
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject NavigationManager NavigationManager
+
+<PageTitle>Submit Ticket</PageTitle>
+
+<h1>Submit a Maintenance Ticket</h1>
+
+<EditForm Model="Input" OnValidSubmit="HandleValidSubmit" FormName="submit-ticket">
+    <DataAnnotationsValidator />
+    <ValidationSummary class="text-danger" />
+
+    <div class="mb-3">
+        <label for="Title" class="form-label">Title</label>
+        <InputText id="Title" class="form-control" @bind-Value="Input.Title" />
+        <ValidationMessage For="() => Input.Title" class="text-danger" />
+    </div>
+
+    <div class="mb-3">
+        <label for="Category" class="form-label">Category</label>
+        <InputSelect id="Category" class="form-select" @bind-Value="Input.Category">
+            @foreach (var category in Enum.GetValues<TicketCategory>())
+            {
+                <option value="@category">@category</option>
+            }
+        </InputSelect>
+    </div>
+
+    <div class="mb-3">
+        <label for="Location" class="form-label">Location</label>
+        <InputText id="Location" class="form-control" @bind-Value="Input.Location" />
+        <ValidationMessage For="() => Input.Location" class="text-danger" />
+    </div>
+
+    <div class="mb-3">
+        <label for="Description" class="form-label">Description</label>
+        <InputTextArea id="Description" class="form-control" rows="4" @bind-Value="Input.Description" />
+        <ValidationMessage For="() => Input.Description" class="text-danger" />
+    </div>
+
+    <button type="submit" class="btn btn-primary">Submit Ticket</button>
+</EditForm>
+
+@code {
+    [SupplyParameterFromForm]
+    private InputModel Input { get; set; } = default!;
+
+    protected override void OnInitialized()
+    {
+        Input ??= new();
+    }
+
+    private async Task HandleValidSubmit()
+    {
+        var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        var userId = authState.User.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? throw new InvalidOperationException("Current user has no id claim.");
+
+        var ticket = new Ticket
+        {
+            Title = Input.Title,
+            Description = Input.Description,
+            Category = Input.Category,
+            Location = Input.Location,
+            Status = TicketStatus.Submitted,
+            Priority = TicketPriority.Medium,
+            ReporterId = userId,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        await TicketService.CreateTicketAsync(ticket);
+        NavigationManager.NavigateTo("/tickets");
+    }
+
+    private sealed class InputModel
+    {
+        [Required]
+        [StringLength(200)]
+        public string Title { get; set; } = "";
+
+        public TicketCategory Category { get; set; }
+
+        [Required]
+        [StringLength(200)]
+        public string Location { get; set; } = "";
+
+        [Required]
+        [StringLength(2000)]
+        public string Description { get; set; } = "";
+    }
+}

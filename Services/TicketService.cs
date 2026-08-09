@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using FixFlow.Data;
 using FixFlow.Models;
 using FixFlow.Models.Enums;
@@ -7,19 +8,31 @@ namespace FixFlow.Services;
 
 public class TicketService(ApplicationDbContext dbContext)
 {
-    public async Task<List<Ticket>> GetAllTicketsAsync(CancellationToken cancellationToken = default)
+    // Staff see every ticket; Reporters only see their own.
+    public async Task<List<Ticket>> GetTicketsForUserAsync(ClaimsPrincipal user, CancellationToken cancellationToken = default)
     {
-        return await dbContext.Tickets
+        var query = dbContext.Tickets
             .Include(t => t.StatusHistory)
+            .Include(t => t.AssignedTechnician)
             .OrderByDescending(t => t.CreatedAt)
-            .AsNoTracking()
-            .ToListAsync(cancellationToken);
+            .AsNoTracking();
+
+        if (!user.IsInRole("Staff"))
+        {
+            var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+            query = query.Where(t => t.ReporterId == userId);
+        }
+
+        return await query.ToListAsync(cancellationToken);
     }
 
     public async Task<Ticket?> GetTicketByIdAsync(int id, CancellationToken cancellationToken = default)
     {
         return await dbContext.Tickets
             .Include(t => t.StatusHistory)
+            .Include(t => t.Reporter)
+            .Include(t => t.AssignedTechnician)
+            .AsNoTracking()
             .FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
     }
 
@@ -34,6 +47,7 @@ public class TicketService(ApplicationDbContext dbContext)
         int ticketId,
         TicketStatus newStatus,
         string changedBy,
+        string? resolutionNotes = null,
         CancellationToken cancellationToken = default)
     {
         var ticket = await dbContext.Tickets
@@ -59,9 +73,15 @@ public class TicketService(ApplicationDbContext dbContext)
 
         // Optional: keep resolved timestamps consistent
         if (newStatus == TicketStatus.Resolved)
+        {
             ticket.ResolvedAt = ticket.ResolvedAt ?? DateTime.UtcNow;
+            ticket.ResolutionNotes = resolutionNotes;
+        }
         else
+        {
             ticket.ResolvedAt = null;
+            ticket.ResolutionNotes = null;
+        }
 
         dbContext.TicketStatusHistories.Add(history);
         await dbContext.SaveChangesAsync(cancellationToken);
@@ -79,6 +99,21 @@ public class TicketService(ApplicationDbContext dbContext)
             throw new InvalidOperationException($"Ticket {ticketId} not found.");
 
         ticket.AssignedTechnicianId = assignedTechnicianId;
+        await dbContext.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task UpdateTicketPriorityAsync(
+        int ticketId,
+        TicketPriority priority,
+        CancellationToken cancellationToken = default)
+    {
+        var ticket = await dbContext.Tickets
+            .FirstOrDefaultAsync(t => t.Id == ticketId, cancellationToken);
+
+        if (ticket is null)
+            throw new InvalidOperationException($"Ticket {ticketId} not found.");
+
+        ticket.Priority = priority;
         await dbContext.SaveChangesAsync(cancellationToken);
     }
 }
