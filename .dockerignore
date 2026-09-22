@@ -1,0 +1,7 @@
+**/bin/
+**/obj/
+.git/
+.vs/
+Data/app.db
+Data/app.db-shm
+Data/app.db-wal
