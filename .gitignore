@@ -3,3 +3,5 @@ obj/
 .vs/
 *.user
 Data/app.db
+Data/app.db-shm
+Data/app.db-wal

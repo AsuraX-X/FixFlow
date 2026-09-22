@@ -27,7 +27,7 @@ builder.Services.AddAuthentication(options =>
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection") ?? throw new InvalidOperationException("Connection string 'DefaultConnection' not found.");
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
-    options.UseSqlServer(connectionString));
+    options.UseSqlite(connectionString));
 
 
 builder.Services.AddDatabaseDeveloperPageExceptionFilter();
@@ -47,7 +47,6 @@ builder.Services.AddSingleton<IEmailSender<ApplicationUser>, IdentityNoOpEmailSe
 builder.Services.AddScoped<TicketService>();
 builder.Services.AddScoped<TicketHubService>();
 
-// SignalR is used by TicketHubService; wiring will be added in the next step.
 builder.Services.AddSignalR();
 
 var app = builder.Build();
@@ -77,9 +76,17 @@ app.MapAdditionalIdentityEndpoints();
 
 app.MapHub<TicketHub>("/hubs/ticket");
 
+await MigrateDatabaseAsync(app.Services);
 await SeedDefaultStaffUserAsync(app.Services);
 
 app.Run();
+
+static async Task MigrateDatabaseAsync(IServiceProvider services)
+{
+    using var scope = services.CreateScope();
+    var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+    await dbContext.Database.MigrateAsync();
+}
 
 static async Task SeedDefaultStaffUserAsync(IServiceProvider services)
 {

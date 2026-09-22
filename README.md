@@ -5,41 +5,22 @@ A maintenance ticket tracker built as a single Blazor Server app. Reporters subm
 ## Stack
 
 - **Blazor Server** (.NET 10) with direct EF Core access — no separate API layer, no DTOs
-- **EF Core + SQL Server** for persistence
+- **EF Core + SQLite** for persistence (a single file, `Data/app.db`)
 - **ASP.NET Core Identity** for auth, with two roles: `Reporter` and `Staff`
 - **SignalR** for live ticket updates
 
 ## Prerequisites
 
 - .NET 10 SDK
-- Docker (for SQL Server)
-- If `dotnet --list-runtimes` doesn't show `Microsoft.AspNetCore.App`, install the ASP.NET Core Runtime — `dotnet-ef` needs it, not just the base .NET runtime.
+- If `dotnet --list-runtimes` doesn't show `Microsoft.AspNetCore.App`, install the ASP.NET Core Runtime — needed if you run `dotnet ef` to add new migrations, not just the base .NET runtime.
 
 ## Running it locally
 
-1. **Start SQL Server** (runs in the background, data persists in a named volume):
+```bash
+dotnet run
+```
 
-   ```bash
-   docker compose up -d db
-   ```
-
-   Wait for it to report healthy: `docker compose ps`
-
-2. **Apply EF Core migrations** (creates the `FixFlowDb` database and schema):
-
-   ```bash
-   dotnet ef database update
-   ```
-
-3. **Run the app**:
-
-   ```bash
-   dotnet run
-   ```
-
-   It listens on `http://localhost:5074` (see `Properties/launchSettings.json`).
-
-The connection string in [appsettings.json](appsettings.json) already matches the `docker-compose.yml` SQL Server container (`localhost,1433`, sa password `FixFlow@123`) — no extra config needed for local dev.
+It listens on `http://localhost:5074` (see `Properties/launchSettings.json`) — the root URL redirects to **My Tickets**. The SQLite database file (`Data/app.db`) is created automatically and migrated on startup — no separate database setup needed.
 
 ## Demo accounts
 
